@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.core.database import Base
@@ -12,7 +12,9 @@ class BodyAnalysis(Base):
     # Image
     image_path = Column(String, nullable=True)
 
-    # Raw measurements from CV pipeline
+    pose_report = Column(JSON, nullable=True)
+
+    # Historical output from the earlier CV pipeline
     shoulder_width_cm = Column(Float, nullable=True)
     hip_width_cm = Column(Float, nullable=True)
     torso_length_cm = Column(Float, nullable=True)

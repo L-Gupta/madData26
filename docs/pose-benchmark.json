@@ -1,0 +1,53 @@
+{
+  "baseline_commit": "0f3fa3a",
+  "python": "3.12.16",
+  "geometry": {
+    "fixtures": 12,
+    "expected_span_to_torso": 0.7777777777777778,
+    "baseline_relative_mae_pct": 45.833333333333336,
+    "revised_relative_mae_pct": 7.137148015447434e-15,
+    "baseline_span_over_transforms": 1.209876543209877,
+    "revised_span_over_transforms": 2.220446049250313e-16
+  },
+  "perturbations": {
+    "noise_trials": 200,
+    "seed": 26,
+    "baseline_noisy_relative_mae_pct": 20.041118059277277,
+    "revised_noisy_relative_mae_pct": 0.8863761797110449,
+    "measurements_inside_assumed_sensitivity_range": 1400,
+    "sensitivity_measurements_checked": 1400,
+    "baseline_missing_ankles_calf_relative_error_pct": 11.457750439076424,
+    "revised_missing_ankles_calf_status": "withheld",
+    "revised_missing_ankles_shoulder_retained": true
+  },
+  "consistency": {
+    "inconsistent_pairs": 5,
+    "baseline_inconsistencies_detected": 0,
+    "revised_inconsistencies_detected": 5,
+    "consistent_pairs": 5,
+    "revised_consistent_pairs_retained": 5
+  },
+  "calls": {
+    "baseline_inferences": 4,
+    "revised_inferences": 2
+  },
+  "timing": {
+    "workload": "warm runtime; newly constructed Pose graph per call; 256x256 blank RGB",
+    "baseline_four_calls_ms": [
+      192.96,
+      189.35,
+      186.89,
+      192.81,
+      190.79
+    ],
+    "revised_two_calls_ms": [
+      93.15,
+      93.1,
+      92.43,
+      100.65,
+      98.81
+    ],
+    "baseline_median_ms": 190.79,
+    "revised_median_ms": 93.15
+  }
+}

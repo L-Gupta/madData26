@@ -4,12 +4,10 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import verify_jwt_token, resolve_token
-from app.models.body_analysis import BodyAnalysis
 from app.models.user import User
 from app.models.transformation_plan import TransformationPlan
 from app.models.timeline import Timeline
 from app.models.dietary_plan import DietaryPlan
-from app.services.plan_service import save_transformation_plan, save_timeline, save_dietary_plan
 from app.agents.workout_agent import run_workout_agent
 from app.agents.diet_agent import run_diet_agent
 from app.agents.timeline_agent import run_timeline_agent
@@ -25,11 +23,7 @@ def get_current_user_id(token: Optional[str], authorization: Optional[str]) -> i
     return int(user_id)
 
 
-_WORKOUT_KEYS = [
-    "peak_lean_mass_kg", "target_bf_pct", "peak_ffmi",
-    "muscle_gain_required_kg", "fat_loss_required_pct",
-    "muscle_gaps", "primary_strategy", "agent_reasoning",
-]
+_WORKOUT_KEYS = ["primary_strategy", "agent_reasoning"]
 _DIET_KEYS = [
     "tdee", "daily_calories", "caloric_strategy", "caloric_adjustment",
     "protein_g", "carbs_g", "fats_g", "meals_per_day", "meal_complexity",
@@ -38,7 +32,7 @@ _DIET_KEYS = [
 ]
 _TIMELINE_KEYS = [
     "total_months_optimistic", "total_months_realistic", "total_months_conservative",
-    "confidence_level", "consistency_score", "consistency_impact",
+    "consistency_score", "consistency_impact",
     "phase_1_goal", "phase_1_months", "phase_2_goal", "phase_2_months",
     "phase_3_goal", "phase_3_months",
     "milestone_1_month", "milestone_1_description",
@@ -74,108 +68,32 @@ def _build_user_dict(user: User) -> dict:
     }
 
 
-def _analysis_from_profile(user: User, analysis: BodyAnalysis | None) -> dict:
-    # Prefer latest CV analysis; fall back to profile-derived estimates.
-    if analysis:
-        return {
-            "frame_type": analysis.frame_type or "balanced",
-            "body_fat_pct": analysis.body_fat_pct or 18.0,
-            "lean_mass_kg": analysis.lean_mass_kg or (user.weight_kg * 0.8),
-            "ffmi": analysis.ffmi or 20.0,
-            "symmetry_score": analysis.symmetry_score or 0.8,
-            "shoulder_hip_ratio": analysis.shoulder_hip_ratio or 1.2,
-        }
+def build_profile_plan(user: User) -> tuple[TransformationPlan, DietaryPlan, Timeline]:
+    """Generate planning suggestions independently of any uploaded photos."""
+    profile = _build_user_dict(user)
+    workout = run_workout_agent(profile)
+    workout = {key: workout[key] for key in _WORKOUT_KEYS if key in workout}
+    diet = run_diet_agent(profile, {})
+    timeline = run_timeline_agent(profile, workout, diet)
+    return (
+        TransformationPlan(user_id=user.id, **workout),
+        DietaryPlan(user_id=user.id, **{key: diet[key] for key in _DIET_KEYS if key in diet}),
+        Timeline(user_id=user.id, **{key: timeline[key] for key in _TIMELINE_KEYS if key in timeline}),
+    )
 
-    height_m = max(user.height_cm / 100.0, 1.2)
-    bmi = user.weight_kg / (height_m * height_m)
-    sex = 1 if user.biological_sex == "male" else 0
-    bf_pct = max(8.0, min(35.0, (1.2 * bmi) + (0.23 * user.age) - (10.8 * sex) - 5.4))
-    lean_mass = round(user.weight_kg * (1 - bf_pct / 100), 2)
-    ffmi = round(lean_mass / (height_m * height_m), 2)
+
+def _public_plan(record, keys):
+    if record is None:
+        return None
+    return {key: getattr(record, key) for key in ("id", "user_id", "created_at", *keys)}
+
+
+def plan_payload(workout, diet, timeline):
     return {
-        "frame_type": "balanced",
-        "body_fat_pct": round(bf_pct, 1),
-        "lean_mass_kg": lean_mass,
-        "ffmi": ffmi,
-        "symmetry_score": 0.8,
-        "shoulder_hip_ratio": 1.2,
-    }
-
-
-def _fallback_workout(user: User, analysis: dict) -> dict:
-    height_m = max(user.height_cm / 100.0, 1.2)
-    peak_ffmi = 24.0 if user.biological_sex == "male" else 20.5
-    peak_lean_mass = round(peak_ffmi * (height_m * height_m), 2)
-    current_lean = float(analysis.get("lean_mass_kg") or (user.weight_kg * 0.8))
-    gain_needed = max(0.0, round(peak_lean_mass - current_lean, 2))
-    target_bf = 12.0 if user.primary_goal in {"build_muscle", "both"} else 14.0
-    fat_loss = max(0.0, round(float(analysis.get("body_fat_pct", 18.0)) - target_bf, 2))
-    return {
-        "peak_lean_mass_kg": peak_lean_mass,
-        "target_bf_pct": target_bf,
-        "peak_ffmi": peak_ffmi,
-        "muscle_gain_required_kg": gain_needed,
-        "fat_loss_required_pct": fat_loss,
-        "muscle_gaps": {"chest": 2.2, "back": 2.0, "legs": 2.8, "arms": 1.4, "shoulders": 1.6},
-        "primary_strategy": "recomp" if user.primary_goal == "both" else ("bulk" if user.primary_goal == "build_muscle" else "cut"),
-        "agent_reasoning": "Fallback plan generated from profile while AI agent output is unavailable.",
-    }
-
-
-def _fallback_diet(user: User, workout: dict) -> dict:
-    weight = float(user.weight_kg)
-    tdee = int(round(weight * 33))
-    strategy = workout.get("primary_strategy", "recomp")
-    adjustment = 250 if strategy == "bulk" else (-350 if strategy == "cut" else 0)
-    calories = max(1400, tdee + adjustment)
-    protein = int(round(weight * 2.2))
-    fats = int(round(weight * 0.8))
-    carbs = max(80, int(round((calories - (protein * 4 + fats * 9)) / 4)))
-    return {
-        "tdee": float(tdee),
-        "daily_calories": int(calories),
-        "caloric_strategy": strategy,
-        "caloric_adjustment": int(adjustment),
-        "protein_g": protein,
-        "carbs_g": carbs,
-        "fats_g": fats,
-        "meals_per_day": 3,
-        "meal_complexity": "simple",
-        "water_intake_liters": 3.0,
-        "cheat_meals_per_week": 1,
-        "dietary_preference": user.dietary_preference or "none",
-        "foods_to_avoid": user.foods_to_avoid or "",
-        "diet_reasoning": "Fallback nutrition targets generated from body weight and strategy.",
-    }
-
-
-def _fallback_timeline(user: User, workout: dict, consistency: float | None) -> dict:
-    gain_needed = float(workout.get("muscle_gain_required_kg") or 0.0)
-    base_months = max(4, int(round(gain_needed / 0.5))) if gain_needed > 0 else 6
-    cscore = consistency if consistency is not None else 0.65
-    cscore = max(0.1, min(1.0, float(cscore)))
-    realistic = int(round(base_months / cscore))
-    optimistic = max(3, int(round(realistic * 0.8)))
-    conservative = int(round(realistic * 1.2))
-    return {
-        "total_months_optimistic": optimistic,
-        "total_months_realistic": realistic,
-        "total_months_conservative": conservative,
-        "confidence_level": "medium",
-        "consistency_score": cscore,
-        "consistency_impact": "Higher adherence can materially shorten the timeline.",
-        "phase_1_goal": "Foundation and adherence",
-        "phase_1_months": max(1, realistic // 3),
-        "phase_2_goal": "Primary transformation phase",
-        "phase_2_months": max(2, realistic // 2),
-        "phase_3_goal": "Refinement and maintenance",
-        "phase_3_months": max(1, realistic - (max(1, realistic // 3) + max(2, realistic // 2))),
-        "milestone_1_month": max(1, realistic // 4),
-        "milestone_1_description": "Noticeable body composition improvement",
-        "milestone_2_month": max(2, realistic // 2),
-        "milestone_2_description": "Clear visual and strength improvements",
-        "milestone_3_month": max(3, int(round(realistic * 0.85))),
-        "milestone_3_description": "Near-target physique with consistent habits",
+        "transformation_plan": _public_plan(workout, _WORKOUT_KEYS),
+        "dietary_plan": _public_plan(diet, _DIET_KEYS),
+        "timeline": _public_plan(timeline, _TIMELINE_KEYS),
+        "plan_source": "profile_based_suggestions",
     }
 
 
@@ -190,24 +108,22 @@ def get_plan(
 
     transformation = db.query(TransformationPlan).filter(
         TransformationPlan.user_id == user_id
-    ).order_by(TransformationPlan.created_at.desc()).first()
+    ).order_by(TransformationPlan.created_at.desc(), TransformationPlan.id.desc()).first()
 
     timeline = db.query(Timeline).filter(
         Timeline.user_id == user_id
-    ).order_by(Timeline.created_at.desc()).first()
+    ).order_by(Timeline.created_at.desc(), Timeline.id.desc()).first()
 
     diet = db.query(DietaryPlan).filter(
         DietaryPlan.user_id == user_id
-    ).order_by(DietaryPlan.created_at.desc()).first()
+    ).order_by(DietaryPlan.created_at.desc(), DietaryPlan.id.desc()).first()
 
     if not transformation and not timeline and not diet:
         raise HTTPException(status_code=404, detail="No plan found for this user")
 
     return {
         "user_id": user_id,
-        "transformation_plan": transformation,
-        "timeline": timeline,
-        "dietary_plan": diet,
+        **plan_payload(transformation, diet, timeline),
     }
 
 
@@ -217,35 +133,15 @@ def regenerate_plan(
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
     db: Session = Depends(get_db),
 ):
-    """Regenerate personalized plan from latest analysis/profile."""
+    """Regenerate planning suggestions from the user profile."""
     user_id = get_current_user_id(token, authorization)
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    latest_analysis = (
-        db.query(BodyAnalysis)
-        .filter(BodyAnalysis.user_id == user_id)
-        .order_by(BodyAnalysis.created_at.desc())
-        .first()
-    )
-
-    user_dict = _build_user_dict(user)
-    analysis_dict = _analysis_from_profile(user, latest_analysis)
-
-    workout_data = run_workout_agent(user_dict, analysis_dict)
-    diet_data = run_diet_agent(user_dict, analysis_dict)
-    timeline_data = run_timeline_agent(user_dict, workout_data, diet_data)
-
-    transformation_plan = save_transformation_plan(
-        db, user_id, {k: v for k, v in workout_data.items() if k in _WORKOUT_KEYS}
-    )
-    dietary_plan = save_dietary_plan(
-        db, user_id, {k: v for k, v in diet_data.items() if k in _DIET_KEYS}
-    )
-    timeline = save_timeline(
-        db, user_id, {k: v for k, v in timeline_data.items() if k in _TIMELINE_KEYS}
-    )
+    transformation_plan, dietary_plan, timeline = build_profile_plan(user)
+    db.add_all((transformation_plan, dietary_plan, timeline))
+    db.commit()
 
     return {
         "message": "Plan regenerated successfully",

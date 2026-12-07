@@ -18,11 +18,11 @@ def run_full_agent_pipeline(user: dict, body_analysis: dict) -> dict:
     Run all three deterministic planning modules in dependency order.
 
     Order matters:
-      1. Workout module - establishes peak potential and primary strategy
+      1. Workout module - suggests a profile-based strategy
       2. Diet module - uses the strategy to set caloric targets
       3. Timeline module - uses both to estimate phases and milestones
     """
-    transformation_plan = run_workout_agent(user, body_analysis)
+    transformation_plan = run_workout_agent(user)
     dietary_plan = run_diet_agent(user, body_analysis)
     timeline = run_timeline_agent(user, transformation_plan, dietary_plan)
 
