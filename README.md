@@ -1,359 +1,183 @@
-# 🏋️ AI Realistic Peak Physique Predictor
+# PhysiqueAI
 
-> A Computer Vision + Agentic AI system that analyzes your body structure and builds a **personalized, realistic transformation plan** — powered by pose estimation, predictive modeling, and an intelligent coaching agent that adapts to your consistency.
+**Two photos in, a structured and bounded transformation plan out: pose-estimated body measurements, a modelled lean-mass ceiling and timeline, and LLM-written workout, nutrition and timeline plans that stay inside those bounds.**
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue?style=flat-square&logo=python)
-![React](https://img.shields.io/badge/React-18+-61DAFB?style=flat-square&logo=react)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688?style=flat-square&logo=fastapi)
-![SQLite](https://img.shields.io/badge/SQLite-3-003B57?style=flat-square&logo=sqlite)
-![MediaPipe](https://img.shields.io/badge/MediaPipe-Pose-FF6F00?style=flat-square)
+Most fitness apps start from a goal physique and work backwards. PhysiqueAI
+starts from the person. It measures proportions from a front and a back
+photo, estimates how much lean mass that frame can plausibly carry, and
+builds a plan and a timeline around the gap between where the user is and
+where that ceiling is. The ceiling comes from a model, so the plan is bounded
+rather than aspirational.
 
----
+Built at MadData 2026 as a full stack: a FastAPI backend with MediaPipe
+computer vision and scikit-learn/XGBoost models, a React dashboard, and a
+database with authentication.
 
-## 🚀 What Is This?
+> **Not medical or nutritional advice.** The ML models are trained on
+> *synthetic* data generated from literature-style rules (see
+> [What the models are](#what-the-models-are-and-are-not)), body fat is
+> estimated from a formula and not measured, and the written plans come from
+> an LLM. Treat every number as a rough estimate.
 
-Most fitness apps show you unrealistic body ideals and generic plans. This system does something fundamentally different — it:
+## What it does
 
-1. **Scans your body structure** using computer vision (MediaPipe pose estimation)
-2. **Estimates your genetic potential** using biomechanics + FFMI modeling
-3. **Deploys an AI Coaching Agent** that reasons over your data and *adapts* your plan based on your real-world consistency
-4. **Predicts a realistic timeline** — and shows you exactly how much faster you can get there by being more consistent
-
-This is not a calorie counter. It is a **data-driven transformation intelligence system**.
-
----
-
-## 🎯 The Problem We're Solving
-
-| What Exists Today | What We Built |
-|---|---|
-| Generic workout templates | Plans personalized to your skeletal frame |
-| Unrealistic body ideals | Predictions bounded by biological constraints |
-| Static one-time plans | Agentic AI that adapts to your consistency |
-| No timeline transparency | Confidence intervals with optimistic + realistic estimates |
-| Black-box recommendations | Explainable reasoning for every decision |
-
----
-
-## 🤖 Where Agentic AI Comes In
-
-The core innovation is the **Transformation Coach Agent** — an LLM-powered agent that sits on top of the CV pipeline and:
-
-- **Reasons** over your body analysis output
-- **Decides** which tools to call (workout engine, diet engine, timeline engine)
-- **Adapts** plans based on your stated consistency — the same body with 80% gym consistency gets a completely different plan than 40% consistency
-- **Explains** its decisions in plain language, not just numbers
-- **Loops** — if you say "I can only train 3 days", the agent re-runs the workout engine and updates everything
-
-### Consistency → Plan Adaptation
+| Stage | What happens | Code |
+|---|---|---|
+| **1. Photo validation** | Decodes a front and a back image, checks that a full body is visible, and rejects with a reason (`no_pose_detected`, `low_confidence`) if not | [cv_service.py](backend/app/services/cv_service.py) |
+| **2. Body measurements** | MediaPipe Pose extracts landmarks; shoulder and hip width, torso, leg and arm length and a symmetry score are computed and normalized by height | [cv_service.py](backend/app/services/cv_service.py) |
+| **3. Feature vector** | Combines the measurements with age, sex, height, weight and training inputs, and estimates body fat with the Deurenberg formula | [features.py](backend/app/ML/features.py) |
+| **4. Frame type** | A random-forest classifier assigns a narrow, balanced or wide frame, using labels from a 3-cluster KMeans fit | [train_frame.py](backend/app/ML/train_frame.py) |
+| **5. Peak lean mass** | An XGBoost regressor predicts the maximum natural lean mass for the frame, from which the lean-mass gap and peak FFMI follow | [train_peak.py](backend/app/ML/train_peak.py) |
+| **6. Timeline** | An XGBoost regressor predicts months to the peak, with optimistic and conservative bounds | [train_timeline.py](backend/app/ML/train_timeline.py) |
+| **7. Plans** | Three Gemini-backed modules write a workout strategy, a nutrition plan and a phased timeline, run in dependency order and saved to the database | [agents/](backend/app/agents/) |
+| **8. Dashboard** | Current versus peak, per-muscle gaps, timeline phases and milestones, workout and diet plans | [frontend/](frontend/) |
 
 ```
-High Consistency (>80%)  → 5-day PPL, aggressive surplus, 14-month timeline
-Moderate (50–70%)        → 4-day Upper/Lower, moderate surplus, 18-month timeline  
-Low (<40%)               → 3-day Full Body, recomp strategy, 26-month timeline
+  front + back photo ─► MediaPipe pose ─► height-normalized measurements
+                                                   │
+        age · sex · height · weight ───────────────┤
+                                                   ▼
+                      frame classifier ─► peak lean mass ─► months to peak
+                                                   │
+                                                   ▼
+        workout module ─► diet module ─► timeline module   (Gemini, JSON out)
+                                                   │
+                                                   ▼
+                       database  ◄── FastAPI ──►  React dashboard
 ```
 
-The agent tells you: *"If you increase from 50% to 80% consistency, you shave 4 months off your timeline."* That's motivating. That's real coaching.
+The three planning modules run in order. The workout module sets the
+strategy (bulk, cut or recomp), the diet module sets calories and macros from
+it, and the timeline module uses both to lay out three phases and three
+milestones. The user's consistency score changes the timeline and the
+explanation the plan gives for it. If a Gemini call fails, each module falls
+back to a fixed default plan and says so in its reasoning field.
 
----
+## What the models are and are not
 
-## 🏗️ Architecture
+| Model | Algorithm | Trained on | What it learns |
+|---|---|---|---|
+| Frame type | KMeans (k = 3) labels, then a random-forest classifier | 4,000 synthetic samples | To reproduce a structural clustering |
+| Peak lean mass | XGBoost regressor, cross-validated | 4,000 synthetic samples | An FFMI ceiling of about 24.5 (male) and 21.0 (female), adjusted by frame type, plus noise |
+| Timeline | XGBoost regressor, cross-validated | 4,000 synthetic samples | Months to close the lean-mass gap at an assumed monthly gain rate |
 
-```
-Frontend (Next.js + Tailwind)
-        ↓
-FastAPI Backend
-        ↓
-┌─────────────────────────────────────┐
-│         CV Pipeline                 │
-│  MediaPipe → Feature Engineering    │
-│  → KMeans Frame Clustering          │
-│  → FFMI Calculation                 │
-│  → Peak Mass Regression             │
-└─────────────────────────────────────┘
-        ↓
-┌─────────────────────────────────────┐
-│      Transformation Coach Agent     │
-│  LLM + Tool Calling                 │
-│  ├── generate_workout_plan()        │
-│  ├── generate_diet_plan()           │
-│  └── predict_timeline()             │
-└─────────────────────────────────────┘
-        ↓
-SQLite Database
-        ↓
-Dashboard (Current vs Peak | Timeline | Muscle Focus | Plan)
-```
+The training data comes from
+[synth_data.py](backend/app/ML/synth_data.py), which draws demographics and
+proportions from distributions and **defines the peak-mass and timeline
+labels with explicit formulas**. The models therefore learn those formulas.
+Their cross-validation scores measure how well they recover the generator,
+not how well they predict a real person's physique. No real-world dataset or
+outcome data is used.
 
----
+Body fat is not measured from the photos; it comes from the Deurenberg
+formula `1.20·BMI + 0.23·age − 10.8·sex − 5.4`.
 
-## 🔬 Technical Pipeline
+## Quick start
 
-### 1. Image Processing
-- Input: full-body front-facing photo
-- MediaPipe extracts 33 body landmarks (x, y coordinates)
-- Normalized by height to remove scale bias
+Requires Python 3.11 (the Docker image uses it, and the committed `.pkl` models match the pinned library
+versions in [backend/requirements.txt](backend/requirements.txt)), Node 18+
+and a Gemini API key.
 
-### 2. Feature Engineering
-Structural measurements extracted: shoulder width, hip width, torso length, arm length, waist proxy.
-
-Derived ratios: shoulder-to-hip ratio, torso-to-leg ratio, symmetry score.
-
-### 3. Frame Classification (KMeans, k=3)
-- Narrow frame
-- Balanced frame
-- Wide frame
-
-### 4. Body Composition Estimation
-Uses height, weight, and structural features to estimate body fat % and lean mass, then computes FFMI.
-
-### 5. Peak Physique Prediction
-Regression model using literature-based biological constraints to predict maximum natural lean mass, target body fat %, and peak FFMI.
-
-### 6. Transformation Gap Analysis
-```
-Muscle Gain Required = Peak Lean Mass − Current Lean Mass
-Fat Loss Required    = Current BF% − Target BF%
-```
-Distributed across muscle groups based on frame dominance.
-
-### 7. Agentic Plan Generation
-The coaching agent receives the full analysis, user's consistency score, and available tools. It reasons over the data and calls tools to generate a fully personalized workout split, nutrition plan, and timeline — then explains its reasoning in natural language.
-
----
-
-## 🧰 Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Computer Vision | MediaPipe + OpenCV |
-| Backend | FastAPI |
-| Machine Learning | scikit-learn, XGBoost |
-| Agentic AI | Claude API (tool calling) |
-| Database | SQLite |
-| Frontend | Next.js + Tailwind CSS |
-| Charts | Recharts |
-| Deployment | Uvicorn (local) / Render (cloud) |
-
----
-
-## 📁 Project Structure
-
-```
-ai-physique-predictor/
-│
-
-```
-ideal-body-ai/
-│
-├── backend/
-│   ├── requirements.txt         # List of Python dependencies
-│   ├── Dockerfile               # Backend container build config
-│   └── app/
-│       ├── main.py              # FastAPI app entry point
-│       ├── api/
-│       │   └── v1/
-│       │       ├── auth_routes.py       # Signup, login, JWT, user auth
-│       │       ├── prediction_routes.py # Image upload, body analysis
-│       │       ├── plan_routes.py       # Workout, diet, timeline plans
-│       │       └── progress_routes.py   # Progress updates/history
-│       ├── core/
-│       │   ├── config.py        # Loads env vars, app settings
-│       │   ├── security.py      # Password hashing, JWT helpers
-│       │   └── database.py      # DB connection/session
-│       ├── models/              # SQLAlchemy table definitions
-│       ├── schemas/             # Pydantic request/response models
-│       ├── services/
-│       │   ├── cv_service.py    # OpenCV/Mediapipe processing
-│       │   ├── ai_agent.py      # Orchestrates agent workflows
-│       │   ├── planner_service.py # Generates final plans
-│       │   └── progress_service.py # Processes user updates
-│       ├── agents/
-│       │   ├── diet_agent.py    # Diet recommendations
-│       │   ├── workout_agent.py # Workout routines
-│       │   └── timeline_agent.py # Timeline estimation
-│       └── workers/
-│           └── celery_worker.py # Celery background tasks
-│
-├── frontend/
-│   └── src/
-│       ├── pages/
-│       │   ├── IntakeForm.jsx   # Photo upload + user inputs
-│       │   ├── Analyzing.jsx    # Loading screen
-│       │   └── Dashboard.jsx    # Results dashboard
-│       ├── components/
-│       │   ├── StatsCard.jsx
-│       │   ├── CoachMessage.jsx
-│       │   ├── MuscleGapChart.jsx
-│       │   ├── TimelineBar.jsx
-│       │   ├── WorkoutPlan.jsx
-│       │   └── DietPlan.jsx
-│       └── api/
-│           └── client.js
-│
-├── data/
-│   └── simulated_dataset.csv    # Training data for regression models
-│
-├── notebooks/
-│   └── model_training.ipynb
-│
-└── README.md
-```
-
-## ⚡ Getting Started
-
-### Prerequisites
-- Python 3.10+
-- Node.js 18+
-- Anthropic API key (for coaching agent)
-
-### Backend Setup
-
-```bash
-# Clone the repo
-git clone https://github.com/rupak2906/MadData26.git
-cd MadData26
-
-# Create virtual environment
-python -m venv venv
-venv\Scripts\activate  # Windows
-
-# Install dependencies
+```sh
+# Backend
+python -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements.txt
-
-# Run the backend
+cp backend/.env.example backend/.env          # set GEMINI_API_KEY and JWT_SECRET
 cd backend
-uvicorn app.main:app --reload
-```
+alembic upgrade head                          # create the schema
+uvicorn app.main:app --reload                 # http://localhost:8000/docs
 
-### Frontend Setup
-
-```bash
+# Frontend, in another terminal
 cd frontend
 npm install
-npm run dev
+npm run dev                                   # http://localhost:5173
 ```
 
-Open `http://localhost:5173` in your browser.
+Without `DATABASE_URL` the backend uses a local SQLite file. The ML models
+are already committed; to retrain them, run `python -m app.ML.train_all` from
+`backend/`.
 
----
+### Configuration
 
-## ☁️ Deployment (Vercel + Render + Supabase)
-
-```
-Browser ──► Vercel (frontend/, static Vite build)
-              │  VITE_API_BASE_URL
-              ▼
-           Render (backend/, Docker, FastAPI) ──► Supabase Postgres
-```
-
-Deploy in this order, since each step produces a URL the next one needs.
-
-### 1. Supabase (database)
-1. Create a project and note the database password.
-2. **Connect → Session pooler** → copy the URI. Use the pooler string (`...pooler.supabase.com:5432`), not the "Direct connection": direct is IPv6-only and Render can't reach it.
-   It looks like `postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres`
-   (URL-encode special characters in the password).
-3. Nothing else to do: tables are created by Alembic when the backend boots, and the migrations enable Row Level Security so the public Supabase REST API can't read your tables.
-
-### 2. Render (backend)
-1. **New → Blueprint** → select this repo. Render reads [render.yaml](render.yaml) and builds [backend/Dockerfile](backend/Dockerfile).
-2. When prompted, set:
-   | Variable | Value |
-   |---|---|
-   | `DATABASE_URL` | the Supabase Session pooler URI from step 1 |
-   | `GEMINI_API_KEY` | your Gemini key |
-   | `CORS_ORIGINS` | your Vercel URL (`https://<app>.vercel.app`); you can fill it in after step 3 |
-   | `CORS_ORIGIN_REGEX` | optional, e.g. `https://<app>-.*\.vercel\.app` to allow Vercel preview deploys |
-
-   `JWT_SECRET` is generated automatically; `ENVIRONMENT=production` is preset.
-3. On every boot the container runs `alembic upgrade head` and then starts uvicorn. Health check: `GET /health`.
-4. Note the service URL (`https://<service>.onrender.com`).
-
-The free instance has 512 MB RAM and sleeps after 15 minutes idle (first request takes ~30–60 s to wake). If it gets OOM-killed during image analysis, change `plan: free` to `plan: starter` in `render.yaml`.
-
-### 3. Vercel (frontend)
-1. **Add New → Project** → import the repo, set **Root Directory** to `frontend` (Vite is auto-detected; [frontend/vercel.json](frontend/vercel.json) adds the SPA fallback for react-router).
-2. Add the environment variable `VITE_API_BASE_URL` = `https://<service>.onrender.com/api/v1` (it is baked in at build time, so redeploy after changing it).
-3. Deploy, then put the resulting Vercel URL into `CORS_ORIGINS` on Render if you haven't yet.
-
-### Local development against Postgres (optional)
-Copy `backend/.env.example` to `backend/.env`. Without `DATABASE_URL` the backend uses a local SQLite file. If you have an old `backend/physique.db` from before the migrations were reset, delete it and run `cd backend && alembic upgrade head`.
-
----
-
-## 🗄️ Database Schema
-
-```sql
--- User profile and intake form data
-users (id, name, age, height_cm, weight_kg, gender,
-       experience_level, days_available, consistency_score,
-       diet_strictness, dietary_preference, goal)
-
--- CV pipeline output
-body_analysis (id, user_id, shoulder_width, hip_width,
-               frame_type, body_fat_pct, lean_mass_kg, ffmi, ...)
-
--- Agent-generated transformation plan
-transformation_plan (id, user_id, peak_lean_mass_kg, target_bf_pct,
-                     timeline_months_realistic, timeline_months_optimistic,
-                     workout_plan JSON, diet_plan JSON, agent_reasoning)
-
--- Per-muscle gap data for visualization
-muscle_gaps (id, plan_id, muscle_group, current_kg, target_kg, gap_kg)
-```
-
----
-
-## 🖥️ API Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/v1/prediction` | Upload photo + user data, runs full pipeline |
-| `GET` | `/api/v1/plan/{user_id}` | Retrieve a user's transformation plan |
-| `POST` | `/api/v1/progress` | Submit progress update |
-| `POST` | `/api/v1/auth` | Signup/login |
-
----
-
-## ⚖️ Ethics & Disclaimers
-
-- This tool is **not medical advice**
-- All predictions are **probabilistic estimates** with confidence intervals
-- Designed to promote **realistic and healthy** body standards — not unrealistic ideals
-- No body comparison to other users — predictions are based solely on the individual's own biological constraints
-- Transparent about estimation limitations at every step
-
----
-
-## 🛣️ Roadmap
-
-- [ ] SHAP explainability layer for prediction transparency
-- [ ] Longitudinal progress tracking (re-upload photos over time)
-- [ ] Reinforcement learning for adaptive plan updates
-- [ ] 3D body mesh reconstruction
-- [ ] Wearable device integration
-- [ ] Injury risk modeling
-- [ ] Posture and muscle imbalance detection
-
----
-
-## 👥 Team
-
-Built with 💪 at [Hackathon Name] by a team of 3.
-
-| Role | Focus |
+| Variable | Purpose |
 |---|---|
-| ML / CV Engineer | Pose extraction, feature engineering, regression models |
-| Backend Engineer | FastAPI, agent implementation, database |
-| Frontend Engineer | Next.js dashboard, UI/UX, data visualization |
+| `GEMINI_API_KEY` | Key for the planning modules (the default model is `gemini-2.0-flash`) |
+| `JWT_SECRET` | Signing secret for authentication |
+| `JWT_EXPIRATION_SECONDS` | Token lifetime (default 3600) |
+| `DATABASE_URL` | Postgres connection string; SQLite when unset |
+| `CORS_ORIGINS`, `CORS_ORIGIN_REGEX` | Allowed frontend origins |
+| `ENVIRONMENT` | `development` or `production` |
 
----
+## API
 
-## 📄 License
+All routes are under `/api/v1`.
 
-MIT License — see [LICENSE](LICENSE) for details.
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/auth/register`, `/auth/login` | Create an account and sign in |
+| `GET` | `/auth/me` | Current user |
+| `GET`, `PATCH` | `/user/profile` | Intake data: age, sex, height, weight, experience, days available, consistency, diet |
+| `POST` | `/predict` | Upload front and back photos with `front_pose_type=front` and `back_pose_type=back`; runs the full pipeline |
+| `GET` | `/predict/{scan_id}` | Retrieve a scan |
+| `GET` | `/plan` | Latest workout, diet and timeline plan |
+| `POST` | `/plan/regenerate` | Rebuild the plan from the latest analysis and profile |
+| `POST`, `GET` | `/progress`, `/progress/history`, `/progress/metrics` | Log progress and read it back |
 
----
+## Deployment
 
-> *"Stop comparing yourself to others. Start understanding your own potential."*
+The reference setup is Vercel for the frontend, Render for the backend and
+Supabase for Postgres:
+
+```
+Browser ─► Vercel (frontend/, Vite build) ─► Render (backend/, Docker, FastAPI) ─► Supabase Postgres
+```
+
+1. **Supabase.** Create a project and copy the **Session pooler** connection
+   string. Direct connections are IPv6-only and fail from Render. Alembic
+   creates the tables on boot, and the migrations enable Row Level Security.
+2. **Render.** Create a Blueprint from this repository.
+   [render.yaml](render.yaml) builds [backend/Dockerfile](backend/Dockerfile).
+   Set `DATABASE_URL`, `GEMINI_API_KEY` and `CORS_ORIGINS`. The container
+   runs `alembic upgrade head` and then starts the server; health check is
+   `GET /health`. A free instance has 512 MB of RAM and may run out of memory
+   during image analysis.
+3. **Vercel.** Import the repository with `frontend` as the root directory
+   and set `VITE_API_BASE_URL` to `https://<service>.onrender.com/api/v1`.
+   It is baked in at build time, so redeploy after changing it.
+
+## Repository layout
+
+```
+backend/
+  app/
+    api/v1/       auth, user, predict, plan, progress routes
+    services/     CV service, plan and progress persistence
+    ML/           features, synthetic data, training scripts, inference, models/
+    agents/       Gemini client and the workout, diet and timeline modules
+    models/       SQLAlchemy tables
+    schemas/      Pydantic request and response models
+  alembic/        migrations
+frontend/         React 19, Vite, Tailwind, Recharts
+render.yaml       backend blueprint
+```
+
+## Limits
+
+- **Synthetic training data.** The model outputs are consistent with the
+  assumptions written into the generator, and that is all they show.
+- **Estimated body composition.** Body fat comes from a formula, so users
+  with unusual muscle mass or proportions are mis-estimated.
+- **Photo sensitivity.** Pose estimation needs a full-body, well-lit photo
+  against a plain background. Orientation of front and back is not enforced,
+  because MediaPipe misclassifies it on valid photos.
+- **LLM-written plans.** The workout, diet and timeline text is generated, not
+  clinically validated, and varies from call to call. Each output is parsed
+  as JSON, and an unparseable or failed call is replaced by fixed defaults.
+- **No outcome validation.** Nothing has been checked against real
+  progress data.
+- **Stale test scripts.** `test_predict.py` and similar root-level scripts are
+  ad hoc checks, not an automated test suite.
+
+## Credits
+
+Built at MadData 2026 by the PhysiqueAI team.
