@@ -4,11 +4,11 @@ from app.agents.gemini_client import call_gemini, parse_json
 
 def run_timeline_agent(user: dict, transformation_plan: dict, dietary_plan: dict) -> dict:
     """
-    Call Gemini to generate a realistic physiological timeline.
+    Call Gemini to suggest a training schedule.
     """
     prompt = f"""
 You are an expert training periodization AI.
-Analyze the user, their transformation plan, and dietary plan to project a realistic timeline.
+Analyze the user, their transformation plan, and dietary plan to suggest illustrative training blocks.
 
 User Data: {json.dumps(user)}
 Workout Plan: {json.dumps(transformation_plan)}
@@ -18,7 +18,6 @@ Return ONLY valid JSON with exactly the following keys and appropriate types:
 - total_months_optimistic (int)
 - total_months_realistic (int)
 - total_months_conservative (int)
-- confidence_level (string: "low", "medium", "high")
 - consistency_score (float: user consistency 0.0 to 1.0)
 - consistency_impact (string: explanation of how their consistency score affected the timeline)
 - phase_1_goal (string)
@@ -34,7 +33,7 @@ Return ONLY valid JSON with exactly the following keys and appropriate types:
 - milestone_3_month (int)
 - milestone_3_description (string)
 
-Ensure month sums and milestones align chronologically.
+Ensure month sums and milestones align chronologically. Describe activities and check-ins rather than expected physiological outcomes.
 Output ONLY JSON, no markdown formatting like ```json.
 """
     try:
@@ -50,9 +49,8 @@ Output ONLY JSON, no markdown formatting like ```json.
             "total_months_optimistic": 8,
             "total_months_realistic": 10,
             "total_months_conservative": 14,
-            "confidence_level": "medium",
             "consistency_score": float(score),
-            "consistency_impact": "Maintaining >80% consistency can reduce timeline by 2 months.",
+            "consistency_impact": "Review the schedule periodically based on adherence.",
             "phase_1_goal": "Movement quality and habit consistency",
             "phase_1_months": 3,
             "phase_2_goal": "Primary recomposition block",
@@ -62,7 +60,7 @@ Output ONLY JSON, no markdown formatting like ```json.
             "milestone_1_month": 2,
             "milestone_1_description": "Better recovery and training adherence",
             "milestone_2_month": 6,
-            "milestone_2_description": "Noticeable visual and strength improvements",
+            "milestone_2_description": "Review training progression",
             "milestone_3_month": 10,
-            "milestone_3_description": "Sustainable near-goal physique baseline",
+            "milestone_3_description": "Review goals and adjust the next training block",
         }

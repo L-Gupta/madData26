@@ -16,13 +16,13 @@ bcrypt==5.0.0
 PyJWT==2.11.0
 
 # Computer vision (mediapipe pulls in jax/matplotlib/opencv-contrib itself)
-mediapipe==0.10.14
+mediapipe==0.10.21
 protobuf==4.25.8
-opencv-contrib-python==4.13.0.92
+opencv-contrib-python==4.11.0.86
 pillow==12.1.1
 
-# ML. These versions must match the ones the committed .pkl models were trained with.
-numpy==2.2.6
+# Numerical libraries and historical offline ML tooling.
+numpy==1.26.4
 scipy==1.15.3
 pandas==2.3.3
 scikit-learn==1.7.2

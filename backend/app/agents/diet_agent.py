@@ -8,7 +8,7 @@ def run_diet_agent(user: dict, body_analysis: dict) -> dict:
     """
     prompt = f"""
 You are an expert clinical nutritionist AI.
-Analyze the user and their structural body data to provide a deterministic nutrition plan.
+Suggest a nutrition plan from the profile and stated preferences.
 
 User Data: {json.dumps(user)}
 Body Analysis: {json.dumps(body_analysis)}

@@ -112,51 +112,18 @@ export default function Intake() {
         navigate("/");
         return;
       }
-      if (!predictRes.ok) {
-        const rawText = await predictRes.text().catch(() => "");
-        let data = {};
-        try {
-          data = rawText ? JSON.parse(rawText) : {};
-        } catch {
-          data = {};
-        }
-        const detailMessage = Array.isArray(data.details)
-          ? data.details.join(" | ")
-          : (data.detail || data.message || rawText || "").trim();
-        const predictIsInternal = predictRes.status >= 500;
-
-        // Fallback: still generate a profile-based plan if CV prediction fails.
-        const regenRes = await apiClient.post("/plan/regenerate");
-        if (regenRes.ok) {
-          if (!predictIsInternal) {
-            alert(
-              detailMessage
-                ? `Photo scan failed (${predictRes.status}): ${detailMessage}. Generated a profile-based plan instead.`
-                : "Photo scan failed, but a profile-based plan was generated instead."
-            );
-          }
-        } else {
-          const regenData = await regenRes.json().catch(() => ({}));
-          const regenIsInternal = regenRes.status >= 500;
-          if (predictIsInternal || regenIsInternal) {
-            // API-key/agent/server failures should not block user flow.
-            // Continue to report generation using available fallback data.
-            console.warn("Bypassing internal server error during prediction/regen", {
-              predictStatus: predictRes.status,
-              regenStatus: regenRes.status,
-            });
-          } else {
-            throw new Error(
-              detailMessage ||
-              regenData.detail ||
-              `Prediction failed (${predictRes.status}).`
-            );
-          }
-        }
+      let scanId;
+      if (predictRes.ok) {
+        const result = await predictRes.json();
+        scanId = result.body_analysis?.id;
+      } else {
+        const failure = await predictRes.json().catch(() => ({}));
+        const message = failure.message || "The photo scan could not be completed.";
+        const regenerated = await apiClient.post("/plan/regenerate");
+        if (!regenerated.ok) throw new Error(message);
+        alert(`${message} A profile-based plan is available.`);
       }
-
-      localStorage.setItem("intake_data", JSON.stringify(formData));
-      navigate("/analyzing");
+      navigate(scanId ? `/dashboard?scan=${encodeURIComponent(scanId)}` : "/dashboard");
     } catch (err) {
       alert(err.message || "Failed to submit intake data");
     } finally {
@@ -302,7 +269,7 @@ export default function Intake() {
       case 5: return (
         <div className="space-y-6">
           <p className="text-zinc-600 text-xs border-l border-zinc-700 pl-3 leading-relaxed">
-            Computer vision model extracts shoulder width, waist-to-hip ratio, limb proportions, and structural frame classification from these images.
+            Use straight-on front and back photos with your shoulders, hips and limbs visible. The scan compares projected joint proportions and may withhold uncertain measurements.
           </p>
           <div>
             <label className="text-zinc-500 text-xs uppercase tracking-wider mb-3 block">

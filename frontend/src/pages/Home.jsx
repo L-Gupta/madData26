@@ -45,7 +45,7 @@ export default function Home() {
         }
         alert(data.detail || "Something went wrong");
       }
-    } catch (err) {
+    } catch {
       alert("Cannot connect to server. Start backend with: `cd backend && uvicorn app.main:app --reload --port 8000` (or `uvicorn main:app --reload --port 8000`).");
     }
     setLoading(false);
@@ -62,29 +62,12 @@ export default function Home() {
       </div>
 
       <div className="flex flex-col items-start justify-center flex-1 max-w-3xl mx-auto w-full px-8 py-20">
-        <p className="text-emerald-500 text-xs uppercase tracking-widest font-medium mb-6">Anthropometric Analysis</p>
+        <p className="text-emerald-500 text-xs uppercase tracking-widest font-medium mb-6">Photo-based Pose Analysis</p>
         <h1 className="text-5xl font-semibold text-zinc-100 leading-tight mb-4 tracking-tight">
           Coachify <br />
         </h1>
         <p className="text-zinc-400 text-lg leading-relaxed mb-12 max-w-xl">
-          Structural analysis and projected adaptation modeling based on anthropometric inputs, FFMI estimation, and Muscle Growth research data.
-        </p>
-
-        <div className="grid grid-cols-3 gap-px bg-zinc-800 border border-zinc-800 rounded-xl overflow-hidden mb-12 w-full max-w-lg">
-          {[
-            { label: "Analysis Method", value: "CV + ML" },
-            { label: "Data Points", value: "14 inputs" },
-            { label: "Confidence Range", value: "±8%" },
-          ].map(item => (
-            <div key={item.label} className="bg-zinc-900 px-5 py-4">
-              <p className="text-zinc-500 text-xs uppercase tracking-wider mb-1">{item.label}</p>
-              <p className="text-zinc-100 text-sm font-medium">{item.value}</p>
-            </div>
-          ))}
-        </div>
-
-        <p className="text-zinc-600 text-xs leading-relaxed mb-10 max-w-lg border-l border-zinc-700 pl-4">
-          Estimates are based on structural frame modeling, lean mass index projections, and historical hypertrophy adaptation data. Results represent probabilistic ranges, not guarantees.
+          Compare projected joint proportions from front and back photos and get training suggestions based on your profile.
         </p>
 
         <button
